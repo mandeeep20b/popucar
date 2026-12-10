@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- viewport-fit=cover lets the game use the whole screen on phones with notches.
+       maximum-scale and user-scalable stop most accidental pinch-zooming. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#10131a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>PopuCar</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- The wrapper adds padding for notches / home bars (the "safe areas").
+       The canvas fills whatever space is left inside it. -->
+  <div id="game-wrap">
+    <canvas id="game" aria-label="PopuCar game">
+      Sorry, your browser does not support HTML canvas.
+    </canvas>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
