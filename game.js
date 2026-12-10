@@ -49,7 +49,7 @@ const COLORS = {
    using these exact names. Any file that's missing is simply skipped and the
    game falls back to its built-in drawings, so you can add them one at a time. */
 const ASSETS = {
-  logo: "images/logo.png",                     // game title artwork (transparent PNG)
+  logo: "images/logo-web.png",                 // game title artwork (transparent PNG)
   backgroundPortrait: "images/bg-portrait.jpg", // used when the screen is taller than wide (phones)
   backgroundLandscape: "images/bg-landscape.jpg", // used on wide screens (desktop, sideways phones)
   homeDim: 0.45,  // how much to darken the background on the home screen (0 = none, 1 = black)
