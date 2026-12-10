@@ -27,6 +27,8 @@ const SETTINGS = {
   version: "1.0",
   recentMemory: 10,       // a car can't come back until this many other cars have appeared
   pieDuration: 1400,      // how long the pie chart animation lasts, in milliseconds
+  flameDuration: 900,     // correct pick: how long the exhaust flames last (ms)
+  sputterDuration: 1400,  // wrong pick: how long the sputter-and-stall lasts (ms)
   maxContentWidth: 1100,  // stops the layout getting too stretched on big monitors
   bestScoreKey: "populcar-best-streak" // name used to save best streaks in the browser
 };
@@ -790,6 +792,147 @@ function drawBackground() {
 }
 
 /* ---------------------------------------------------------------------------
+   8b. CAR REACTIONS — exhaust flames (correct) and sputter-and-stall (wrong)
+
+   Everything here is worked out from "t", the milliseconds since the answer
+   was revealed, so there's nothing to keep track of between frames.
+   "s" is the car's drawing scale and "flip" means the car faces left.
+--------------------------------------------------------------------------- */
+
+// Players who turn on "reduce motion" in their device settings get no shaking
+const REDUCED_MOTION = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+// A fixed pseudo-random number between 0 and 1 for particle number i
+function seeded(i) {
+  const x = Math.sin(i * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+// Blends two "#rrggbb" colors; f = 0 gives a, f = 1 gives b
+function mixColor(a, b, f) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const ch = function (shift) {
+    return Math.round(((pa >> shift) & 255) * (1 - f) + ((pb >> shift) & 255) * f);
+  };
+  return "rgb(" + ch(16) + "," + ch(8) + "," + ch(0) + ")";
+}
+
+// Where the exhaust pipe is: the bottom of the car's back bumper
+function exhaustPoint(carX, carY, s, flip) {
+  const back = flip ? 1 : -1;               // direction pointing out the back of the car
+  return { x: carX + back * 48 * s, y: carY + 12 * s, back: back };
+}
+
+// How the car itself moves: a quick lurch forward, or jolts that end in a stall
+function carMotion(effect, t, s, flip) {
+  const forward = flip ? -1 : 1;
+  const result = { dx: 0, dy: 0, color: COLORS.text };
+  if (!effect) return result;
+
+  if (effect === "flames" && t < SETTINGS.flameDuration && !REDUCED_MOTION) {
+    result.dx = forward * 5 * s * Math.sin(Math.PI * Math.min(1, t / 260));   // lurch and settle
+    result.dy = Math.sin(t / 16) * 0.7 * s * (1 - t / SETTINGS.flameDuration); // engine rumble
+  }
+
+  if (effect === "sputter") {
+    if (!REDUCED_MOTION) {
+      // A jolt each time the engine coughs (the coughs get further apart)
+      SPUTTER_TIMES.forEach(function (born, i) {
+        const since = t - born;
+        if (since >= 0 && since < 250) {
+          const strength = 1 - i / SPUTTER_TIMES.length;
+          result.dy -= 3 * s * strength * Math.exp(-since / 70);
+          result.dx += forward * 1.5 * s * strength * Math.exp(-since / 70);
+        }
+      });
+    }
+    // After the last cough the car sags a little and fades to grey: stalled
+    const stall = clamp((t - 900) / 500, 0, 1);
+    if (!REDUCED_MOTION) result.dy += 1.5 * s * stall;
+    result.color = mixColor(COLORS.text, "#6b7385", stall);
+  }
+  return result;
+}
+
+const SPUTTER_TIMES = [0, 200, 420, 700, 1050]; // when each smoke puff happens (ms)
+
+function drawExhaustEffect(effect, t, carX, carY, s, flip) {
+  const pipe = exhaustPoint(carX, carY, s, flip);
+  if (effect === "flames") drawFlames(t, pipe, s);
+  else drawSputter(t, pipe, s);
+  drawReactionWord(effect, t, carX, carY - 27 * s, s);
+}
+
+// "VROOM!" or "sputter…" floating just above the car's roof
+function drawReactionWord(effect, t, x, y, s) {
+  let word, color, alpha;
+  if (effect === "flames") {
+    if (t > 850) return;
+    word = "VROOM!";
+    color = COLORS.carB;
+    alpha = t < 100 ? t / 100 : 1 - (t - 100) / 750;
+  } else {
+    if (t < 150 || t > 1500) return;
+    word = t < 700 ? "sputter…" : "sputter… sputter…";
+    color = COLORS.muted;
+    alpha = Math.min(1, (t - 150) / 200) * (1 - Math.max(0, (t - 1100) / 400));
+  }
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  drawText(word, x, y - t * 0.006 * s, clamp(7 * s, 12, 22), color, { weight: "italic 900" });
+  ctx.restore();
+}
+
+// Correct answer: a short burst of flames shooting out the back
+function drawFlames(t, pipe, s) {
+  if (t > SETTINGS.flameDuration) return;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter"; // overlapping flames glow brighter
+
+  // Bright flash at the pipe right at the start
+  const flash = 1 - t / 200;
+  if (flash > 0) {
+    ctx.globalAlpha = flash;
+    ctx.fillStyle = "#fff3b0";
+    ctx.beginPath();
+    ctx.ellipse(pipe.x + pipe.back * 8 * s, pipe.y, 13 * s, 5.5 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Flame particles: born one after another, each flying back and fading out
+  const count = 40;
+  for (let i = 0; i < count; i++) {
+    const born = (i / count) * SETTINGS.flameDuration * 0.6;
+    const age = (t - born) / 360;
+    if (age < 0 || age > 1) continue;
+    const reach = (34 + 20 * seeded(i)) * s;
+    const x = pipe.x + pipe.back * reach * age;
+    const y = pipe.y + (seeded(i + 99) - 0.5) * 7 * s * age - 2 * s * age;
+    ctx.globalAlpha = 1 - age;
+    ctx.fillStyle = age < 0.3 ? "#fff3b0" : age < 0.6 ? "#ffb547" : "#ff5d3a";
+    fillCircle(x, y, Math.max(0.5, (6 - 4.2 * age) * s));
+  }
+  ctx.restore();
+}
+
+// Wrong answer: grey smoke puffs that get further apart, then nothing
+function drawSputter(t, pipe, s) {
+  ctx.save();
+  SPUTTER_TIMES.forEach(function (born, i) {
+    const age = (t - born) / 750;
+    if (age < 0 || age > 1) return;
+    const size = 1 - i / (SPUTTER_TIMES.length + 1); // later puffs are weaker
+    const x = pipe.x + pipe.back * (8 + 22 * age) * s;
+    const y = pipe.y - 16 * age * s;
+    ctx.globalAlpha = (1 - age) * 0.75;
+    ctx.fillStyle = i % 2 ? "#5a6172" : "#8d97ab";
+    fillCircle(x, y, (3.5 + 9 * age) * s * size);
+    fillCircle(x + pipe.back * 4 * s, y - 3 * s, (2 + 6 * age) * s * size);
+  });
+  ctx.restore();
+}
+
+/* ---------------------------------------------------------------------------
    9. SCREENS
 --------------------------------------------------------------------------- */
 
@@ -860,13 +1003,14 @@ function drawModeTile(mode, r) {
     fillCircle(iconX, cy, iconR);
     drawText(cat.icon, iconX, cy, iconR * 0.8, COLORS.buttonText, { weight: "800", maxWidth: iconR * 1.6 });
     const textX = iconX + iconR + 14;
-    const textW = r.x + r.w - textX - 70;
+    const textW = r.x + r.w - textX - 78;
     drawText(cat.title, textX, cy - r.h * 0.15, clamp(r.h * 0.24, 15, 22), COLORS.text,
              { align: "left", weight: "800", maxWidth: textW });
     drawText(cat.blurb, textX, cy + r.h * 0.17, clamp(r.h * 0.17, 11, 15), COLORS.muted,
              { align: "left", maxWidth: textW });
-    drawText("BEST", r.x + r.w - 34, cy - r.h * 0.15, 10, COLORS.muted, { weight: "700" });
-    drawText(String(best), r.x + r.w - 34, cy + r.h * 0.12, clamp(r.h * 0.28, 16, 26), accent, { weight: "800" });
+    drawText("STREAK", r.x + r.w - 38, cy - r.h * 0.24, 9, COLORS.muted, { weight: "700" });
+    drawText("TO BEAT", r.x + r.w - 38, cy - r.h * 0.1, 9, COLORS.muted, { weight: "700" });
+    drawText(String(best), r.x + r.w - 38, cy + r.h * 0.17, clamp(r.h * 0.28, 16, 26), accent, { weight: "800" });
   } else {
     const cx = r.x + r.w / 2;
     const iconR = clamp(r.h * 0.15, 16, 30);
@@ -876,7 +1020,7 @@ function drawModeTile(mode, r) {
     drawText(cat.title, cx, r.y + r.h * 0.52, clamp(r.h * 0.12, 15, 24), COLORS.text,
              { weight: "800", maxWidth: r.w - 20 });
     drawText(cat.blurb, cx, r.y + r.h * 0.68, clamp(r.h * 0.08, 11, 15), COLORS.muted, { maxWidth: r.w - 20 });
-    drawText("Best streak: " + best, cx, r.y + r.h * 0.85, clamp(r.h * 0.08, 11, 15), accent, { weight: "700" });
+    drawText("Streak to beat: " + best, cx, r.y + r.h * 0.85, clamp(r.h * 0.08, 11, 15), accent, { weight: "700" });
   }
   ctx.restore();
 }
@@ -926,13 +1070,27 @@ function drawCard(car, rect, side) {
   const artAreaH = r.h * 0.55;
   const artW = Math.min(r.w * 0.62, (artAreaH * 0.85) / 0.46);
   const artY = r.y + r.h * 0.36;
+  const flip = side === "B";
+
+  // Fun reaction on the car the player picked: flames if right, sputter if wrong
+  let effect = null;
+  if (revealing && side === game.picked) effect = game.picked === game.winner ? "flames" : "sputter";
+  const motion = carMotion(effect, performance.now() - game.revealStartTime, artW / 100, flip);
+  const carX = r.x + r.w / 2 + motion.dx;
+  const carY = artY + motion.dy;
+
+  ctx.save();
+  roundRectPath(r.x, r.y, r.w, r.h, 18);
+  ctx.clip(); // keep flames and smoke inside the card
   const photo = getCarImage(car);
   if (photo) {
     const ph = artW * (photo.naturalHeight / photo.naturalWidth);
-    ctx.drawImage(photo, r.x + (r.w - artW) / 2, artY - ph / 2, artW, ph);
+    ctx.drawImage(photo, carX - artW / 2, carY - ph / 2, artW, ph);
   } else {
-    drawStencil(car.type, r.x + r.w / 2, artY, artW, COLORS.text, COLORS.card, side === "B");
+    drawStencil(car.type, carX, carY, artW, motion.color, COLORS.card, flip);
   }
+  if (effect) drawExhaustEffect(effect, performance.now() - game.revealStartTime, carX, carY, artW / 100, flip);
+  ctx.restore();
 
   // Name
   const nameSize = clamp(r.h * 0.11, 16, 28);
