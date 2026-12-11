@@ -29,6 +29,8 @@ const SETTINGS = {
   pieDuration: 1400,      // how long the pie chart animation lasts, in milliseconds
   flameDuration: 900,     // correct pick: how long the exhaust flames last (ms)
   sputterDuration: 1400,  // wrong pick: how long the sputter-and-stall lasts (ms)
+  trafficDuration: 950,   // Top Seller correct pick: rush of traffic (ms)
+  shineDuration: 1000,    // Higher Price correct pick: shine + dollar signs (ms)
   maxContentWidth: 1100,  // stops the layout getting too stretched on big monitors
   bestScoreKey: "populcar-best-streak" // name used to save best streaks in the browser
 };
@@ -310,7 +312,8 @@ const CATEGORIES = {
     hint: "Tap the car you think sold more",
     higherWins: true,
     verb: "outsold",
-    format: function (n) { return n.toLocaleString("en-US") + " sold YTD"; }
+    format: function (n) { return n.toLocaleString("en-US") + " sold YTD"; },
+    winEffect: "traffic"   // correct-answer animation for this mode
   },
 
   price: {
@@ -321,7 +324,8 @@ const CATEGORIES = {
     hint: "Tap the pricier car",
     higherWins: true,
     verb: "starts higher than",
-    format: function (n) { return "$" + n.toLocaleString("en-US"); }
+    format: function (n) { return "$" + n.toLocaleString("en-US"); },
+    winEffect: "shine"
   },
 
   horsepower: {
@@ -332,7 +336,8 @@ const CATEGORIES = {
     hint: "Tap the more powerful car",
     higherWins: true,
     verb: "out-powers",
-    format: function (n) { return n + " hp"; }
+    format: function (n) { return n + " hp"; },
+    winEffect: "flames"
   }
 };
 
@@ -834,6 +839,10 @@ function carMotion(effect, t, s, flip) {
     result.dy = Math.sin(t / 16) * 0.7 * s * (1 - t / SETTINGS.flameDuration); // engine rumble
   }
 
+  if (effect === "shine" && t < 650) {
+    result.color = mixColor(COLORS.text, "#ffd54a", 0.45 * Math.sin(Math.PI * t / 650)); // brief gold glow
+  }
+
   if (effect === "sputter") {
     if (!REDUCED_MOTION) {
       // A jolt each time the engine coughs (the coughs get further apart)
@@ -930,6 +939,119 @@ function drawSputter(t, pipe, s) {
     fillCircle(x + pipe.back * 4 * s, y - 3 * s, (2 + 6 * age) * s * size);
   });
   ctx.restore();
+}
+
+// Top Seller correct pick: copies of the same car pop up in lanes and race off
+// ("so many of these are on the road!")
+function drawTraffic(t, type, carX, carY, artW, flip) {
+  if (t > SETTINGS.trafficDuration) return;
+  const s = artW / 100;
+  const forward = flip ? -1 : 1;
+  const lanes = [-25 * s, 25 * s];          // one lane above the car, one below
+  const count = 6;
+  const accent = flip ? COLORS.carB : COLORS.carA;
+
+  for (let i = 0; i < count; i++) {
+    const born = i * 45;                     // pop in one after another
+    const leave = 260 + i * 35;              // then each one speeds off
+    if (t < born) continue;
+    const popIn = Math.min(1, (t - born) / 120);
+    const startX = carX + (seeded(i + 7) - 0.55) * artW * 1.1;
+    const drive = Math.max(0, t - leave) / 420;
+    const x = startX + forward * 110 * s * drive * drive; // speeds up as it goes
+    const y = carY + lanes[i % 2] + (seeded(i + 31) - 0.5) * 4 * s;
+    const fade = t > SETTINGS.trafficDuration - 150 ? (SETTINGS.trafficDuration - t) / 150 : 1;
+
+    ctx.save();
+    ctx.globalAlpha = 0.9 * popIn * fade;
+    drawStencil(type, x, y, artW * 0.34 * (0.6 + 0.4 * popIn), accent, COLORS.card, flip);
+    // Speed lines once it's moving
+    if (drive > 0.05) {
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = Math.max(1, 1.2 * s);
+      ctx.globalAlpha *= 0.6;
+      for (let k = -1; k <= 1; k++) {
+        const tail = x - forward * 19 * s;
+        ctx.beginPath();
+        ctx.moveTo(tail, y + k * 3 * s);
+        ctx.lineTo(tail - forward * Math.min(28, 40 * drive) * s, y + k * 3 * s);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+}
+
+// Higher Price correct pick: a glossy shine sweeps across the car, and dollar signs pop out
+function drawShine(t, type, carX, carY, artW, flip, isStencil) {
+  if (t > SETTINGS.shineDuration) return;
+  const s = artW / 100;
+
+  // 1. The shine: a bright diagonal band sliding across, only inside the car's shape
+  const sweep = clamp(t / 550, 0, 1);
+  if (isStencil && sweep < 1) {
+    const st = STENCILS[type] || STENCILS.sedan;
+    ctx.save();
+    ctx.translate(carX, carY);
+    ctx.scale(flip ? -s : s, s);
+    ctx.translate(-50, -23);
+    ctx.beginPath();
+    ctx.moveTo(st.body[0][0], st.body[0][1]);
+    for (let i = 1; i < st.body.length; i++) ctx.lineTo(st.body[i][0], st.body[i][1]);
+    ctx.closePath();
+    ctx.clip();
+    const bandX = -40 + 180 * sweep;
+    const g = ctx.createLinearGradient(bandX - 18, 0, bandX + 18, 0);
+    g.addColorStop(0, "rgba(255, 215, 90, 0)");
+    g.addColorStop(0.5, "rgba(255, 236, 160, 0.95)");
+    g.addColorStop(1, "rgba(255, 215, 90, 0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();                          // slanted band
+    ctx.moveTo(bandX - 10, 0);
+    ctx.lineTo(bandX + 26, 0);
+    ctx.lineTo(bandX + 6, 50);
+    ctx.lineTo(bandX - 30, 50);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 2. Little four-point sparkles twinkling on the car
+  for (let i = 0; i < 4; i++) {
+    const born = 120 + i * 110;
+    const age = (t - born) / 320;
+    if (age < 0 || age > 1) continue;
+    const x = carX + (seeded(i + 3) - 0.5) * artW * 0.8;
+    const y = carY + (seeded(i + 11) - 0.7) * 30 * s;
+    const size = Math.sin(Math.PI * age) * 6 * s;
+    ctx.save();
+    ctx.globalAlpha = Math.sin(Math.PI * age);
+    ctx.fillStyle = "#fff3b0";
+    ctx.beginPath();
+    ctx.moveTo(x, y - size);
+    ctx.quadraticCurveTo(x, y, x + size, y);
+    ctx.quadraticCurveTo(x, y, x, y + size);
+    ctx.quadraticCurveTo(x, y, x - size, y);
+    ctx.quadraticCurveTo(x, y, x, y - size);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 3. Dollar signs popping up and floating away
+  for (let i = 0; i < 7; i++) {
+    const born = 60 + i * 70;
+    const age = (t - born) / 650;
+    if (age < 0 || age > 1) continue;
+    const drift = (seeded(i + 50) - 0.5) * 70 * s;
+    const x = carX + (seeded(i + 20) - 0.5) * artW * 0.6 + drift * age;
+    const y = carY - 6 * s - 34 * s * age;
+    const pop = Math.min(1, age * 5);             // quick grow-in
+    ctx.save();
+    ctx.globalAlpha = 1 - age * age;
+    drawText("$", x, y, clamp((6 + 4 * seeded(i)) * s * pop, 4, 30), i % 2 ? COLORS.correct : "#ffd54a",
+             { weight: "900" });
+    ctx.restore();
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -1074,7 +1196,9 @@ function drawCard(car, rect, side) {
 
   // Fun reaction on the car the player picked: flames if right, sputter if wrong
   let effect = null;
-  if (revealing && side === game.picked) effect = game.picked === game.winner ? "flames" : "sputter";
+  if (revealing && side === game.picked) {
+    effect = game.picked === game.winner ? (CATEGORIES[categoryKey].winEffect || "flames") : "sputter";
+  }
   const motion = carMotion(effect, performance.now() - game.revealStartTime, artW / 100, flip);
   const carX = r.x + r.w / 2 + motion.dx;
   const carY = artY + motion.dy;
@@ -1089,7 +1213,10 @@ function drawCard(car, rect, side) {
   } else {
     drawStencil(car.type, carX, carY, artW, motion.color, COLORS.card, flip);
   }
-  if (effect) drawExhaustEffect(effect, performance.now() - game.revealStartTime, carX, carY, artW / 100, flip);
+  const sinceReveal = performance.now() - game.revealStartTime;
+  if (effect === "traffic") drawTraffic(sinceReveal, car.type, carX, carY, artW, flip);
+  else if (effect === "shine") drawShine(sinceReveal, car.type, carX, carY, artW, flip, !photo);
+  else if (effect) drawExhaustEffect(effect, sinceReveal, carX, carY, artW / 100, flip);
   ctx.restore();
 
   // Name
